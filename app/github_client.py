@@ -146,3 +146,151 @@ def get_repository_id(owner: str, repo: str) -> int:
         )
         response.raise_for_status()
         return response.json()["id"]
+
+
+def get_pr_details(
+    owner: str,
+    repo: str,
+    pr_number: int,
+):
+    token = get_installation_token(owner, repo)
+
+    headers = {
+        **HEADERS,
+        "Authorization": f"Bearer {token}",
+    }
+
+    url = (
+        f"{GITHUB_API}/repos/{owner}/{repo}"
+        f"/pulls/{pr_number}"
+    )
+
+    with httpx.Client(timeout=30) as client:
+        response = client.get(url, headers=headers)
+        response.raise_for_status()
+
+        return response.json()
+
+
+def get_pr_files(
+    owner: str,
+    repo: str,
+    pr_number: int,
+):
+    token = get_installation_token(owner, repo)
+
+    headers = {
+        **HEADERS,
+        "Authorization": f"Bearer {token}",
+    }
+
+    url = (
+        f"{GITHUB_API}/repos/{owner}/{repo}"
+        f"/pulls/{pr_number}/files"
+    )
+
+    all_files = []
+
+    with httpx.Client(timeout=30) as client:
+        for page in range(1, 31):
+            response = client.get(
+                url,
+                headers=headers,
+                params={
+                    "per_page": 100,
+                    "page": page,
+                },
+            )
+            response.raise_for_status()
+
+            files = response.json()
+            all_files.extend(files)
+
+            if len(files) < 100:
+                break
+
+    return all_files
+
+
+def find_existing_review(
+    owner: str,
+    repo: str,
+    pr_number: int,
+    marker: str,
+):
+    token = get_installation_token(owner, repo)
+
+    url = (
+        f"{GITHUB_API}/repos/{owner}/{repo}"
+        f"/pulls/{pr_number}/reviews"
+    )
+
+    headers = {
+        **HEADERS,
+        "Authorization": f"Bearer {token}",
+    }
+
+    with httpx.Client(timeout=30) as client:
+        for page in range(1, 31):
+            response = client.get(
+                url,
+                headers=headers,
+                params={"per_page": 100, "page": page},
+            )
+            response.raise_for_status()
+
+            reviews = response.json()
+
+            for review in reviews:
+                if (
+                    marker in (review.get("body") or "")
+                    and review.get("state") != "PENDING"
+                ):
+                    return review["id"]
+
+            if len(reviews) < 100:
+                return None
+
+    raise RuntimeError(
+        "Unable to check all existing reviews"
+    )
+
+def publish_pr_review(
+    owner: str,
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+    comments: list,
+    marker: str,
+):
+    token = get_installation_token(owner, repo)
+
+    url = (
+        f"{GITHUB_API}/repos/{owner}/{repo}"
+        f"/pulls/{pr_number}/reviews"
+    )
+
+    headers = {
+        **HEADERS,
+        "Authorization": f"Bearer {token}",
+    }
+
+    data = {
+        "commit_id": head_sha,
+        "event": "COMMENT",
+        "body": (
+            "AI Code Review\n\n"
+            + marker
+        ),
+        "comments": comments,
+    }
+
+    with httpx.Client(timeout=30) as client:
+        response = client.post(
+            url,
+            headers=headers,
+            json=data,
+        )
+        response.raise_for_status()
+
+        return response.json()

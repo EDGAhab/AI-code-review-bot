@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import os
 
+from app.queue import task_queue
+
 from fastapi import FastAPI, HTTPException, Request
 
 from contextlib import asynccontextmanager
@@ -88,6 +90,41 @@ async def github_webhook(request: Request):
 
     action = payload.get("action")
 
+    # Prepare CI completion event
+    ci_trigger = None
+
+    if event_type == "workflow_run" and action == "completed":
+        workflow = payload.get("workflow_run") or {}
+        repository = payload.get("repository") or {}
+
+        # Only accept our test repository's Python CI
+        if (
+            repository.get("full_name") == "Qiuxiemou/ai-review-test"
+            and workflow.get("name") == "Python CI"
+            and workflow.get("event") == "pull_request"
+        ):
+            pull_requests = workflow.get("pull_requests") or []
+
+            if len(pull_requests) == 1:
+                pr_info = pull_requests[0]
+                pr_number = pr_info.get("number")
+                expected_sha = (
+                    pr_info.get("head", {}).get("sha")
+                )
+                workflow_run_id = workflow.get("id")
+
+                if (
+                    isinstance(pr_number, int)
+                    and isinstance(expected_sha, str)
+                    and len(expected_sha) == 40
+                    and isinstance(workflow_run_id, int)
+                ):
+                    ci_trigger = (
+                        pr_number,
+                        expected_sha,
+                        workflow_run_id,
+                    )
+
     should_create_run = (
         event_type == "pull_request"
         and action in ("opened", "reopened", "synchronize")
@@ -158,6 +195,33 @@ async def github_webhook(request: Request):
                     "delivery_id": delivery_id,
                 }
 
+    if ci_trigger is not None:
+            pr_number, expected_sha, workflow_run_id = ci_trigger
+
+            try:
+                job = task_queue.enqueue(
+                    "worker.tasks.process_ci_completed",
+                    pr_number,
+                    expected_sha,
+                    workflow_run_id,
+                    job_timeout=120,
+                )
+            except Exception:
+                logging.exception(
+                    "Failed to enqueue CI run %s",
+                    workflow_run_id,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="CI dispatch temporarily unavailable",
+                )
+
+            return {
+                "status": "ci_queued",
+                "pr_number": pr_number,
+                "workflow_run_id": workflow_run_id,
+                "job_id": job.id,
+            }
 
     if run_values is not None:
         try:

@@ -1,7 +1,7 @@
-
 import os
-
+from app.github_client import get_pr_details
 from sqlalchemy import select
+from worker.publish_review import run_ai_review
 
 from app.database import (
     Comment,
@@ -54,7 +54,7 @@ def process_pull_request(run_id: int):
 
         pr_number = run.pr_number
 
-        # 验证数据库任务所属仓库是否正确
+
         if run.repository_id != get_repository_id(owner, repo):
             raise ValueError(
                 "Task repository does not match target repository"
@@ -98,4 +98,49 @@ def process_pull_request(run_id: int):
         f"Run {run_id} completed, "
         f"comment ID: {comment_id}",
         flush=True,
+    )
+
+
+
+def process_ci_completed(
+    pr_number: int,
+    expected_sha: str,
+    workflow_run_id: int,
+):
+    """Verify that a completed CI run belongs to the current PR."""
+
+    owner = "Qiuxiemou"
+    repo = "ai-review-test"
+
+    print(
+        f"CI completed: run={workflow_run_id}, "
+        f"PR=#{pr_number}",
+        flush=True,
+    )
+
+    pr = get_pr_details(owner, repo, pr_number)
+    current_sha = pr["head"]["sha"]
+
+    if current_sha != expected_sha:
+        print(
+            "Skipping outdated CI run: "
+            f"expected={expected_sha}, "
+            f"current={current_sha}",
+            flush=True,
+        )
+        return
+
+    if pr["state"] != "open":
+        print("PR is not open, skipping", flush=True)
+        return
+
+    print(
+        f"CI event verified for PR #{pr_number}. "
+        "Ready for AI review.",
+        flush=True,
+    )
+
+    run_ai_review(
+    pr_number=pr_number,
+    publish=True,
     )

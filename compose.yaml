@@ -21,6 +21,8 @@ services:
       DATABASE_URL: postgresql+psycopg://reviewbot:${POSTGRES_PASSWORD}@postgres:5432/reviewbot
       GITHUB_APP_ID: ${GITHUB_APP_ID}
       GITHUB_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
     volumes:
       - type: bind
         source: ${GITHUB_PRIVATE_KEY_PATH}
